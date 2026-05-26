@@ -7,17 +7,20 @@
 
   outputs = { self, nixpkgs }:
     let
-      system = "x86_64-linux"; # Измените на aarch64-linux / x86_64-darwin, если у вас другая платформа
+      system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
       
       pythonEnv = pkgs.python3.withPackages (ps: [
-        ps.influxdb-client # Официальный клиент для работы с InfluxDB v2/v3
+        ps.influxdb-client 
       ]);
     in
     {
       devShells.${system}.default = pkgs.mkShell {
         buildInputs = [
+          pkgs.cargo
+          pkgs.rustc
           pkgs.influxdb2
+          pkgs.influxdb2-cli
           pythonEnv
         ];
 
@@ -25,19 +28,24 @@
           export INFLUX_DIR="$PWD/influx_data"
           export PORT=8086
           
-          mkdir -p "$INFLUX_DIR/engine" "$INFLUX_DIR/configs"
+          # Настройки агрессивного сброса кэша на диск в TSM-файлы
+          export INFLUX_STORAGE_CACHE_SNAPSHOT_MEMORY_SIZE=16777216  # 16 MB
+          export INFLUX_STORAGE_CACHE_SNAPSHOT_WRITE_COLD_DURATION=1s # 1 сек
+
+          mkdir -p "$INFLUX_DIR/engine"
 
           echo "--------------------------------------------------------"
           echo " Доступные команды InfluxDB-стенда:"
           echo "   start-influx - Запустить локальный сервер InfluxDB"
-          echo "   stop-influx  - Остановить сервер InfluxDB"
+          echo "   stop-influx  - Безопасно остановить сервер InfluxDB"
           echo "   run-bench    - Сгенерировать метрики и собрать .tsm файлы"
+          echo "   run-entropy - Вычислить энтропию"
           echo "--------------------------------------------------------"
 
-          # Запуск демона с указанием локальных путей хранения
-          alias start-influx="influxd --bolt-path=\$INFLUX_DIR/influxd.bolt --engine-path=\$INFLUX_DIR/engine --http-bind-address=127.0.0.1:\$PORT > \$INFLUX_DIR/stdout.log 2>&1 & echo \$! > \$INFLUX_DIR/influxd.pid"
-          alias stop-influx="kill \$(cat \$INFLUX_DIR/influxd.pid) && rm \$INFLUX_DIR/influxd.pid"
+          alias start-influx="influxd --bolt-path=\$INFLUX_DIR/influxd.bolt --engine-path=\$INFLUX_DIR/engine --http-bind-address=127.0.0.1:\$PORT > \$INFLUX_DIR/stdout.log 2>&1 & echo \$! > \$INFLUX_DIR/influxd.pid && echo '[+] InfluxDB запущен в фоне.'"
+          alias stop-influx="if [ -f \$INFLUX_DIR/influxd.pid ]; then kill \$(cat \$INFLUX_DIR/influxd.pid) && rm \$INFLUX_DIR/influxd.pid && echo '[+] InfluxDB остановлен.'; else echo '[!] PID-файл не найден.'; fi"
           alias run-bench="python collect_influx_blocks.py"
+          alias run-entropy="cargo run --release --manifest-path=$PWD/entropy_analyzer/Cargo.toml --"
         '';
       };
     };
